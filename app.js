@@ -826,7 +826,7 @@ async function route() {
     if (!p.length) await viewHome();
     else if (p[0] === 'new' && (p[1] === 'truck' || p[1] === 'trailer')) await viewNew(p[1], q.get('plate'), q.get('rescue') === '1');
     else if (p[0] === 'new' && p[1] === 'rescue') await viewPick(true);
-    else if (p[0] === 'new') await viewPick();
+    else if (p[0] === 'new') { go('#/cards'); return; }
     else if (p[0] === 'food' && p[1] === 'new') await viewFoodForm(q.get('place'), q.get('who'));
     else if (p[0] === 'food') await viewFood(q.get('d'));
     else if (p[0] === 'orders' && p[1] === 'new') await viewOrderForm(null, q.get('plate'));
@@ -990,13 +990,12 @@ async function viewHome() {
     nLocal > 0 && moveLocalCard(nLocal),
     await cardsTile(),
     isAdmin() && h('a', { class: 'btn big', href: '#/day', style: 'margin-bottom:14px;background:#25d366;color:#fff;border-color:#25d366' }, '📤 שליחת כרטיסים לפי תאריך'),
-    h('div', { class: 'card' }, h('h2', { class: 'pick-title' }, 'בחר סוג רכב'), await vehicleButtons()),
     await homeExtras(),
     h('a', { class: 'btn big dark', href: '#/history', style: 'margin-bottom:14px' }, ic('search'), 'חיפוש היסטוריית טיפולים'),
     await foodCard(),
     demoNote(),
     h('h3', { style: 'margin:6px 2px 10px' }, 'עבודות אחרונות'),
-    recent.length ? recent.map(r => reportItem(r)) : h('div', { class: 'empty' }, 'עדיין אין עבודות. לחץ "משאית" או "נגרר" כדי לדווח.'),
+    recent.length ? recent.map(r => reportItem(r)) : h('div', { class: 'empty' }, 'עדיין אין עבודות. עבודה נרשמת דרך "כרטיסים פתוחים".'),
     h('div', { style: 'text-align:center;margin-top:18px' },
       isAdmin() && h('a', { class: 'btn sm', href: '#/admin' }, ic('gear'), 'מסך מנהל'),
       sb && me && h('p', { class: 'hint' }, 'מחובר: ', h('b', {}, me.name), me.role === 'admin' ? ' (מנהל)' : '', ' · ',
@@ -1527,7 +1526,7 @@ function cardItem(r) {
       h('span', {}, ic('check'), works ? works + ' עבודות נרשמו' : 'עוד לא נרשמה עבודה')));
 }
 async function viewCards(filter) {
-  setHeader('', 'כרטיסים פתוחים', '#/');
+  setHeader('cards', 'כרטיסים פתוחים', '#/');
   const all = (await DB.all('reports')).filter(r => r.card).sort((a, b) => b.createdAt - a.createdAt);
   const tabs = [['open', 'פתוחים', r => r.card.status !== 'closed'], ['inspect', 'בבדיקה', r => r.card.status === 'inspect'],
     ['approved', 'בעבודה', r => r.card.status === 'approved'], ['closed', 'סגורים', r => r.card.status === 'closed']];
@@ -1799,7 +1798,7 @@ async function viewVehicle(p) {
       h('dl', { class: 'kv' }, h('dt', {}, 'לקוח'), h('dd', {}, (v && v.customer) || '—'),
         type === 'truck' && [h('dt', {}, 'דגם'), h('dd', {}, (v && v.model) || '—'), h('dt', {}, 'ק״מ אחרון'), h('dd', {}, v && v.lastKm ? fmtNum(v.lastKm) : '—')],
         h('dt', {}, 'ביקורים'), h('dd', {}, reps.length)),
-      h('a', { class: 'btn big ok', style: 'margin-top:14px', href: '#/new/' + type + '?plate=' + p }, ic('plus'), 'דיווח עבודה חדש לרכב זה')),
+      isAdmin() && h('a', { class: 'btn big ok', style: 'margin-top:14px', href: '#/cards/new' }, ic('plus'), 'פתיחת כרטיס חדש')),
     h('h3', { style: 'margin:6px 2px 10px' }, 'כל הטיפולים (החדש ביותר ראשון)'),
     reps.map(r => reportItem(r)));
 }
