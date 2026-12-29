@@ -1522,7 +1522,7 @@ function cardItem(r) {
     h('div', { class: 'meta' }, h('span', {}, r.customer || 'ללא שם לקוח'), c.driver && h('span', {}, 'נהג: ' + c.driver)),
     cardDates(r),
     (c.complaints || []).length ? h('div', { class: 'snip' }, c.complaints.join(' · ')) : null,
-    h('div', { class: 'counts' }, (c.inspection || []).length > 0 && h('span', {}, ic('doc'), c.inspection.length + ' לטיפול'),
+    h('div', { class: 'counts' }, (c.inspection || []).length > 0 && h('span', {}, ic('doc'), 'בחינה: ' + c.inspection.length),
       h('span', {}, ic('check'), works ? works + ' עבודות נרשמו' : 'עוד לא נרשמה עבודה')));
 }
 async function viewCards(filter) {
@@ -2413,6 +2413,19 @@ async function deleteDemo() {
   for (const v of await DB.all('vehicles')) if (v.demo) await DB.del('vehicles', v.plate);
   for (const e of await DB.all('employees')) if (e.demo) await DB.del('employees', e.id);
 }
+
+/* ---------- new version on the website → load it (phones keep the app open for days) ---------- */
+const myVer = ((document.querySelector('script[src*="app.js?v="]') || {}).src || '').split('v=')[1] || '';
+async function checkNewVersion() {
+  if (!myVer || location.protocol !== 'https:' || (dirtyCheck && dirtyCheck())) return;
+  try {
+    const html = await (await fetch('index.html', { cache: 'no-store' })).text();
+    const m = html.match(/app\.js\?v=(\d+)/);
+    if (m && m[1] !== myVer) location.reload();
+  } catch { }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkNewVersion(); });
+setInterval(() => { if (document.visibilityState === 'visible') checkNewVersion(); }, 10 * 60e3);
 
 /* ---------- start ---------- */
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
