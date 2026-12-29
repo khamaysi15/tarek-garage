@@ -989,7 +989,7 @@ async function viewHome() {
   fill(view,
     nLocal > 0 && moveLocalCard(nLocal),
     await cardsTile(),
-    isAdmin() && h('a', { class: 'btn big', href: '#/day', style: 'margin-bottom:14px;background:#25d366;color:#fff;border-color:#25d366' }, '📤 שליחת עבודות לפי תאריך'),
+    isAdmin() && h('a', { class: 'btn big', href: '#/day', style: 'margin-bottom:14px;background:#25d366;color:#fff;border-color:#25d366' }, '📤 שליחת כרטיסים לפי תאריך'),
     h('div', { class: 'card' }, h('h2', { class: 'pick-title' }, 'בחר סוג רכב'), await vehicleButtons()),
     await homeExtras(),
     h('a', { class: 'btn big dark', href: '#/history', style: 'margin-bottom:14px' }, ic('search'), 'חיפוש היסטוריית טיפולים'),
@@ -1544,9 +1544,9 @@ const dayKey = t => { const d = new Date(t); return d.getFullYear() + '-' + Stri
 // every time a job was touched: opened, work written, card closed
 const reportTimes = r => [r.createdAt, workTime(r), ...(r.entries || []).flatMap(e => [e.at, workTime(e)]), cardClosedAt(r)].filter(Boolean);
 async function viewDay(d) {
-  setHeader('', 'שליחה לפי תאריך', '#/');
+  setHeader('', 'שליחת כרטיסים', '#/');
   const day = /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : dayKey(Date.now());
-  const list = (await DB.all('reports')).filter(r => reportTimes(r).some(t => dayKey(t) === day))
+  const list = (await DB.all('reports')).filter(r => r.card && reportTimes(r).some(t => dayKey(t) === day))
     .sort((a, b) => Math.min(...reportTimes(a).filter(t => dayKey(t) === day)) - Math.min(...reportTimes(b).filter(t => dayKey(t) === day)));
   const dayTxt = fmtDate(new Date(day + 'T12:00'));
   const picked = new Set(list.map(r => r.id));
@@ -1554,7 +1554,7 @@ async function viewDay(d) {
   const shift = n => { const t = new Date(day + 'T12:00'); t.setDate(t.getDate() + n); go('#/day?d=' + dayKey(t)); };
   const rows = h('div'); const actions = h('div');
   const chosen = () => list.filter(r => picked.has(r.id));
-  const allText = () => { const c = chosen(); return ['מוסך טארק – עבודות ' + dayTxt + ' (' + c.length + ')', ...c.flatMap((r, i) => ['', i ? '———————' : '', '*' + (i + 1) + ')* ' + reportShareLines(r, true).join('\n')].filter((x, j) => j !== 1 || x))].join('\n'); };
+  const allText = () => { const c = chosen(); return ['מוסך טארק – כרטיסים ' + dayTxt + ' (' + c.length + ')', ...c.flatMap((r, i) => ['', i ? '———————' : '', '*' + (i + 1) + ')* ' + reportShareLines(r, true).join('\n')].filter((x, j) => j !== 1 || x))].join('\n'); };
   const oneText = r => ['מוסך טארק – ' + dayTxt, '', ...reportShareLines(r, true)].join('\n');
   let queue = null; // send one by one
   function renderRows() {
@@ -1570,7 +1570,7 @@ async function viewDay(d) {
     if (!list.length) { fill(actions); return; }
     if (!isAdmin()) { fill(actions, h('p', { class: 'hint' }, 'שליחה בוואטסאפ זמינה למנהלים.')); return; }
     const green = 'background:#25d366;color:#fff;border-color:#25d366';
-    const one = h('button', { type: 'button', class: 'btn big', style: green, disabled: !n, onclick: async () => { await shareOut(allText()); } }, '🟢 שלח ' + (n === 1 ? 'עבודה אחת' : n + ' עבודות') + ' בהודעה אחת');
+    const one = h('button', { type: 'button', class: 'btn big', style: green, disabled: !n, onclick: async () => { await shareOut(allText()); } }, '🟢 שלח ' + (n === 1 ? 'כרטיס אחד' : n + ' כרטיסים') + ' בהודעה אחת');
     const copy = h('button', { type: 'button', class: 'btn sm', disabled: !n, onclick: async () => {
       try { await navigator.clipboard.writeText(allText()); toast('הועתק – אפשר להדביק בוואטסאפ', 'ok'); } catch { alert(allText()); } } }, 'העתק טקסט');
     const sep = h('div', { class: 'card', style: 'margin-top:10px' });
@@ -1581,14 +1581,14 @@ async function viewDay(d) {
     const prep = async () => { const q = queue; for (const r of q.list) { if (queue !== q) return; q.files[r.id] = await shareFiles(reportPhotoIds(r)); if (q.list[q.i] === r) drawQ(); } };
     function drawQ() {
       const q = queue;
-      if (!q) { fill(sep, h('h3', {}, 'או – כל עבודה בהודעה נפרדת'), h('p', { class: 'hint', style: 'margin-top:0' }, 'עם התמונות של כל עבודה. לחיצה אחת לכל הודעה – בלי להיכנס לכרטיסים.'),
-        h('button', { type: 'button', class: 'btn big', disabled: !n, onclick: startQ }, '📤 התחל שליחה של ' + n + ' הודעות')); return; }
+      if (!q) { fill(sep, h('h3', {}, 'או – כל כרטיס בהודעה נפרדת'), h('p', { class: 'hint', style: 'margin-top:0' }, 'עם התמונות של כל כרטיס. לחיצה אחת לכל הודעה – בלי להיכנס לכרטיסים.'),
+        h('button', { type: 'button', class: 'btn big', disabled: !n, onclick: startQ }, '📤 התחל שליחה' + (n === 1 ? ' – הודעה אחת' : ' של ' + n + ' הודעות'))); return; }
       if (q.i >= q.list.length) { fill(sep, h('h3', {}, '✓ נשלחו ' + q.list.length + ' הודעות'), h('button', { type: 'button', class: 'btn sm', onclick: () => { queue = null; drawQ(); } }, 'שלח שוב')); return; }
       const r = q.list[q.i];
       fill(nextBtn, '🟢 שלח ' + (q.i + 1) + ' מתוך ' + q.list.length + ' – ' + fmtPlate(r.plate));
       fill(st, r.id in q.files ? (q.files[r.id] ? q.files[r.id].length + ' תמונות' : 'בלי תמונות') : h('span', {}, h('span', { class: 'spin' }), ' מכין תמונות…'));
       nextBtn.onclick = async () => { if (await shareOut(oneText(r), q.files[r.id] || null)) { q.i++; drawQ(); } };
-      fill(sep, h('h3', {}, 'כל עבודה בהודעה נפרדת'), nextBtn, st,
+      fill(sep, h('h3', {}, 'כל כרטיס בהודעה נפרדת'), nextBtn, st,
         h('div', { class: 'row', style: 'margin-top:8px' },
           h('button', { type: 'button', class: 'btn sm', onclick: () => { q.i++; drawQ(); } }, 'דלג'),
           h('button', { type: 'button', class: 'btn sm', onclick: () => { queue = null; drawQ(); } }, 'בטל')));
@@ -1599,11 +1599,11 @@ async function viewDay(d) {
       h('button', { type: 'button', class: 'btn sm', onclick: () => { picked.clear(); queue = null; renderActions(); } }, 'נקה הכל'))), sep);
   }
   fill(view,
-    h('div', { class: 'card' }, h('h3', {}, 'עבודות וכרטיסים לפי תאריך'),
+    h('div', { class: 'card' }, h('h3', {}, 'כרטיסים לפי תאריך'),
       h('div', { class: 'row', style: 'align-items:center;flex-wrap:nowrap' },
         h('button', { type: 'button', class: 'btn sm', onclick: () => shift(-1) }, '‹ יום קודם'), dateIn,
         day !== dayKey(Date.now()) && h('button', { type: 'button', class: 'btn sm', onclick: () => shift(1) }, 'יום הבא ›')),
-      h('p', { class: 'hint', style: 'margin-bottom:0' }, list.length ? (list.length === 1 ? 'נמצאה עבודה אחת שנפתחה, נרשמה או נסגרה ב-' : 'נמצאו ' + list.length + ' עבודות שנפתחו, נרשמו או נסגרו ב-') + dayTxt + '. סמן את מה ששולחים, ולמטה – שליחה.' : 'אין עבודות בתאריך ' + dayTxt + '.')),
+      h('p', { class: 'hint', style: 'margin-bottom:0' }, list.length ? (list.length === 1 ? 'נמצא כרטיס אחד שנפתח, עודכן או נסגר ב-' : 'נמצאו ' + list.length + ' כרטיסים שנפתחו, עודכנו או נסגרו ב-') + dayTxt + '. סמן את מה ששולחים, ולמטה – שליחה.' : 'אין כרטיסים בתאריך ' + dayTxt + '.')),
     rows, actions);
   renderActions();
 }
