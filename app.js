@@ -732,6 +732,7 @@ function reportItem(r, onClick) {
   return h('button', { class: 'item', type: 'button', onclick: onClick || (() => go('#/report/' + r.id)) },
     h('div', { class: 'item-top' }, plateBadge(r.plate), typeTag(r.type), r.service === 'rescue' && h('span', { class: 'tag rescue' }, 'חילוץ דרך'), r.card && cardTag(r.card.status), h('span', { class: 'grow' }), h('b', { style: 'font-size:15px' }, fmtDate(workTime(r)))),
     h('div', { class: 'meta' }, h('span', {}, r.customer || 'ללא שם לקוח'), h('span', {}, fmtTime(workTime(r))), h('span', {}, first.workerName || '')),
+    r.card && cardDates(r),
     text && h('div', { class: 'snip' }, text),
     h('div', { class: 'counts' },
       r.entries.length > 1 && h('span', {}, ic('plus'), (r.entries.length - 1) + ' תוספות'),
@@ -835,6 +836,7 @@ async function route() {
     else if (p[0] === 'cards' && p[1] === 'new') await viewCardForm(null);
     else if (p[0] === 'cards' && p[1] && p[2] === 'edit') await viewCardForm(p[1]);
     else if (p[0] === 'cards') await viewCards(q.get('s') || 'open');
+    else if (p[0] === 'day') await viewDay(q.get('d'));
     else if (p[0] === 'history') await viewHistory(q.get('q') || '');
     else if (p[0] === 'vehicle') await viewVehicle(decodeURIComponent(p[1] || ''));
     else if (p[0] === 'report' && p[2] === 'add') await viewAdd(p[1]);
@@ -987,6 +989,7 @@ async function viewHome() {
   fill(view,
     nLocal > 0 && moveLocalCard(nLocal),
     await cardsTile(),
+    isAdmin() && h('a', { class: 'btn big', href: '#/day', style: 'margin-bottom:14px;background:#25d366;color:#fff;border-color:#25d366' }, '📤 שליחת עבודות לפי תאריך'),
     h('div', { class: 'card' }, h('h2', { class: 'pick-title' }, 'בחר סוג רכב'), await vehicleButtons()),
     await homeExtras(),
     h('a', { class: 'btn big dark', href: '#/history', style: 'margin-bottom:14px' }, ic('search'), 'חיפוש היסטוריית טיפולים'),
@@ -1415,9 +1418,10 @@ function notifyAdmins(kind, id) {
 }
 // the shared message goes to an outside supplier: only what he needs to quote / order parts –
 // no customer, no worker names, no internal app link
-function reportShareText(r) {
-  const L = ['מוסך טארק – בקשה לחלקים', ''];
-  L.push(typeName(r.type) + ' ' + fmtPlate(r.plate));
+function reportShareText(r) { return ['מוסך טארק – בקשה לחלקים', '', ...reportShareLines(r)].join('\n'); }
+function reportShareLines(r, withDates) {
+  const L = [typeName(r.type) + ' ' + fmtPlate(r.plate)];
+  if (withDates && r.card) { L.push('נפתח: ' + fmtDT(r.createdAt)); const cl = cardClosedAt(r); L.push(cl ? 'נסגר: ' + fmtDT(cl) : 'עדיין פתוח'); }
   if (r.model) L.push('דגם: ' + r.model);
   if (r.km) L.push('ק״מ: ' + fmtNum(r.km));
   if (r.card && (r.card.inspection || []).length) L.push('', 'לטיפול:', ...r.card.inspection.map((x, i) => (i + 1) + '. ' + x));
@@ -1425,7 +1429,27 @@ function reportShareText(r) {
     const t = [e.text, ...(e.recordings || []).map(rc => rc.transcript)].filter(Boolean).join('\n');
     if (t) L.push('', t);
   }
-  return L.join('\n');
+  return L;
+}
+// photos of the job as files for the phone's share sheet (WhatsApp)
+async function shareFiles(blobIds, max = 8) {
+  const out = [];
+  for (const [i, id] of blobIds.slice(0, max).entries()) {
+    try {
+      const u = await blobURL(id); if (!u) continue;
+      const b = await (await fetch(u)).blob();
+      out.push(new File([b], 'photo-' + (i + 1) + '.jpg', { type: b.type || 'image/jpeg' }));
+    } catch (e) { console.warn(e); }
+  }
+  return out.length && navigator.canShare && navigator.canShare({ files: out }) ? out : null;
+}
+// send through the share sheet; text only falls back to a WhatsApp link
+async function shareOut(text, files) {
+  if (navigator.share) {
+    try { await navigator.share(files ? { text, files } : { text }); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank'); return true;
 }
 function orderShareText(o) {
   return ['מוסך טארק – הזמנת חלק' + (o.urgent ? ' (דחוף)' : ''), '',
@@ -1445,15 +1469,7 @@ function ShareCard(text, blobIds) {
   if (withPhotos) {
     main.disabled = true; fill(status, h('span', { class: 'spin' }), ' מכין תמונות…');
     (async () => {
-      try {
-        const out = [];
-        for (const [i, id] of blobIds.slice(0, 8).entries()) {
-          const u = await blobURL(id); if (!u) continue;
-          const b = await (await fetch(u)).blob();
-          out.push(new File([b], 'photo-' + (i + 1) + '.jpg', { type: b.type || 'image/jpeg' }));
-        }
-        if (out.length && navigator.canShare({ files: out })) files = out;
-      } catch (e) { console.warn(e); }
+      files = await shareFiles(blobIds);
       main.disabled = false;
       fill(status, files ? 'נפתח תפריט השיתוף עם ' + files.length + ' תמונות – בחר וואטסאפ ואת הספק.' : '');
     })();
@@ -1483,6 +1499,13 @@ const CARDS_SVG = `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg"
 <g fill="none" stroke="#0f7a55" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M33 46l4 4 7-8"/><path d="M33 66l4 4 7-8"/></g>
 <circle cx="38" cy="86" r="4" fill="#c62f22"/></svg>`;
 const isOpenCard = r => r.card && r.card.status !== 'closed';
+// when the card was closed (the vehicle left) – the last "closed" step, only while it is still closed
+const cardClosedAt = r => { const c = r.card; if (!c || c.status !== 'closed') return null; const l = (c.statusLog || []).filter(x => x.status === 'closed').pop(); return l ? l.at : null; };
+function cardDates(r) {
+  const cl = cardClosedAt(r);
+  return h('div', { class: 'card-dates' }, h('span', {}, 'נפתח: ', h('b', {}, fmtDate(r.createdAt) + ' ' + fmtTime(r.createdAt))),
+    cl ? h('span', { class: 'closed' }, 'נסגר: ', h('b', {}, fmtDate(cl) + ' ' + fmtTime(cl))) : h('span', { class: 'open' }, 'עדיין פתוח'));
+}
 async function cardsTile() {
   let n = 0; try { n = (await DB.all('reports')).filter(isOpenCard).length; } catch { }
   return h('button', { class: 'cards-tile', type: 'button', onclick: () => go('#/cards') },
@@ -1494,7 +1517,8 @@ function cardItem(r) {
   const c = r.card, works = r.entries.filter(e => e.kind !== 'note').length;
   return h('button', { class: 'item', type: 'button', onclick: () => go('#/report/' + r.id) },
     h('div', { class: 'item-top' }, plateBadge(r.plate), typeTag(r.type), h('span', { class: 'grow' }), cardTag(c.status)),
-    h('div', { class: 'meta' }, h('span', {}, r.customer || 'ללא שם לקוח'), c.driver && h('span', {}, 'נהג: ' + c.driver), h('span', {}, 'נפתח ' + fmtDate(r.createdAt))),
+    h('div', { class: 'meta' }, h('span', {}, r.customer || 'ללא שם לקוח'), c.driver && h('span', {}, 'נהג: ' + c.driver)),
+    cardDates(r),
     (c.complaints || []).length ? h('div', { class: 'snip' }, c.complaints.join(' · ')) : null,
     h('div', { class: 'counts' }, (c.inspection || []).length > 0 && h('span', {}, ic('doc'), c.inspection.length + ' לטיפול'),
       h('span', {}, ic('check'), works ? works + ' עבודות נרשמו' : 'עוד לא נרשמה עבודה')));
@@ -1508,9 +1532,80 @@ async function viewCards(filter) {
   let list = all.filter(cur[2]); if (cur[0] === 'closed') list = list.slice(0, 50);
   fill(view,
     isAdmin() && h('a', { class: 'btn big ok', href: '#/cards/new', style: 'margin-bottom:12px' }, ic('plus'), 'פתיחת כרטיס חדש'),
+    isAdmin() && h('a', { class: 'btn', href: '#/day', style: 'margin-bottom:12px;width:100%' }, '📤 שליחת כרטיסים לפי תאריך'),
     h('div', { class: 'chips', style: 'margin-bottom:12px' }, tabs.map(([k, l, f]) => h('button', { type: 'button', class: 'chip' + (k === cur[0] ? ' on' : ''), onclick: () => go('#/cards?s=' + k) }, l + ' (' + all.filter(f).length + ')'))),
     !isAdmin() && cur[0] === 'open' && h('p', { class: 'hint', style: 'margin:0 2px 10px' }, 'לחץ על הרכב שאתה עובד עליו ורשום או הקלט את העבודה. פרטי הלקוח כבר רשומים בכרטיס.'),
     list.length ? list.map(cardItem) : h('div', { class: 'empty' }, cur[0] === 'open' ? 'אין כרטיסים פתוחים.' : 'אין כרטיסים כאן.'));
+}
+/* ---------- end of day: pick the jobs/cards of a date once and send them together ----------
+   One WhatsApp message with all the picked jobs, or one message per job – one tap each,
+   without opening every card. */
+const dayKey = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+// every time a job was touched: opened, work written, card closed
+const reportTimes = r => [r.createdAt, workTime(r), ...(r.entries || []).flatMap(e => [e.at, workTime(e)]), cardClosedAt(r)].filter(Boolean);
+async function viewDay(d) {
+  setHeader('', 'שליחה לפי תאריך', '#/');
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : dayKey(Date.now());
+  const list = (await DB.all('reports')).filter(r => reportTimes(r).some(t => dayKey(t) === day))
+    .sort((a, b) => Math.min(...reportTimes(a).filter(t => dayKey(t) === day)) - Math.min(...reportTimes(b).filter(t => dayKey(t) === day)));
+  const dayTxt = fmtDate(new Date(day + 'T12:00'));
+  const picked = new Set(list.map(r => r.id));
+  const dateIn = h('input', { class: 'input', type: 'date', value: day, onchange: e => e.target.value && go('#/day?d=' + e.target.value) });
+  const shift = n => { const t = new Date(day + 'T12:00'); t.setDate(t.getDate() + n); go('#/day?d=' + dayKey(t)); };
+  const rows = h('div'); const actions = h('div');
+  const chosen = () => list.filter(r => picked.has(r.id));
+  const allText = () => { const c = chosen(); return ['מוסך טארק – עבודות ' + dayTxt + ' (' + c.length + ')', ...c.flatMap((r, i) => ['', i ? '———————' : '', '*' + (i + 1) + ')* ' + reportShareLines(r, true).join('\n')].filter((x, j) => j !== 1 || x))].join('\n'); };
+  const oneText = r => ['מוסך טארק – ' + dayTxt, '', ...reportShareLines(r, true)].join('\n');
+  let queue = null; // send one by one
+  function renderRows() {
+    fill(rows, ...list.map(r => {
+      const cb = h('input', { type: 'checkbox', style: 'width:26px;height:26px;flex:none' }); cb.checked = picked.has(r.id);
+      cb.onchange = () => { cb.checked ? picked.add(r.id) : picked.delete(r.id); queue = null; renderActions(); };
+      return h('div', { class: 'pick-row' + (picked.has(r.id) ? '' : ' off') }, h('label', { class: 'pick-cb' }, cb), h('div', { class: 'grow' }, reportItem(r)));
+    }));
+  }
+  function renderActions() {
+    renderRows();
+    const n = chosen().length;
+    if (!list.length) { fill(actions); return; }
+    if (!isAdmin()) { fill(actions, h('p', { class: 'hint' }, 'שליחה בוואטסאפ זמינה למנהלים.')); return; }
+    const green = 'background:#25d366;color:#fff;border-color:#25d366';
+    const one = h('button', { type: 'button', class: 'btn big', style: green, disabled: !n, onclick: async () => { await shareOut(allText()); } }, '🟢 שלח ' + (n === 1 ? 'עבודה אחת' : n + ' עבודות') + ' בהודעה אחת');
+    const copy = h('button', { type: 'button', class: 'btn sm', disabled: !n, onclick: async () => {
+      try { await navigator.clipboard.writeText(allText()); toast('הועתק – אפשר להדביק בוואטסאפ', 'ok'); } catch { alert(allText()); } } }, 'העתק טקסט');
+    const sep = h('div', { class: 'card', style: 'margin-top:10px' });
+    const nextBtn = h('button', { type: 'button', class: 'btn big', style: green });
+    const st = h('p', { class: 'hint' });
+    const startQ = () => { queue = { list: chosen(), i: 0, files: {} }; drawQ(); prep(); };
+    // photos are made ready in the background so each tap opens WhatsApp at once
+    const prep = async () => { const q = queue; for (const r of q.list) { if (queue !== q) return; q.files[r.id] = await shareFiles(reportPhotoIds(r)); if (q.list[q.i] === r) drawQ(); } };
+    function drawQ() {
+      const q = queue;
+      if (!q) { fill(sep, h('h3', {}, 'או – כל עבודה בהודעה נפרדת'), h('p', { class: 'hint', style: 'margin-top:0' }, 'עם התמונות של כל עבודה. לחיצה אחת לכל הודעה – בלי להיכנס לכרטיסים.'),
+        h('button', { type: 'button', class: 'btn big', disabled: !n, onclick: startQ }, '📤 התחל שליחה של ' + n + ' הודעות')); return; }
+      if (q.i >= q.list.length) { fill(sep, h('h3', {}, '✓ נשלחו ' + q.list.length + ' הודעות'), h('button', { type: 'button', class: 'btn sm', onclick: () => { queue = null; drawQ(); } }, 'שלח שוב')); return; }
+      const r = q.list[q.i];
+      fill(nextBtn, '🟢 שלח ' + (q.i + 1) + ' מתוך ' + q.list.length + ' – ' + fmtPlate(r.plate));
+      fill(st, r.id in q.files ? (q.files[r.id] ? q.files[r.id].length + ' תמונות' : 'בלי תמונות') : h('span', {}, h('span', { class: 'spin' }), ' מכין תמונות…'));
+      nextBtn.onclick = async () => { if (await shareOut(oneText(r), q.files[r.id] || null)) { q.i++; drawQ(); } };
+      fill(sep, h('h3', {}, 'כל עבודה בהודעה נפרדת'), nextBtn, st,
+        h('div', { class: 'row', style: 'margin-top:8px' },
+          h('button', { type: 'button', class: 'btn sm', onclick: () => { q.i++; drawQ(); } }, 'דלג'),
+          h('button', { type: 'button', class: 'btn sm', onclick: () => { queue = null; drawQ(); } }, 'בטל')));
+    }
+    drawQ();
+    fill(actions, h('div', { class: 'card' }, h('h3', {}, 'שליחה בוואטסאפ'), one, h('div', { class: 'row', style: 'margin-top:8px' }, copy,
+      h('button', { type: 'button', class: 'btn sm', onclick: () => { list.forEach(r => picked.add(r.id)); queue = null; renderActions(); } }, 'סמן הכל'),
+      h('button', { type: 'button', class: 'btn sm', onclick: () => { picked.clear(); queue = null; renderActions(); } }, 'נקה הכל'))), sep);
+  }
+  fill(view,
+    h('div', { class: 'card' }, h('h3', {}, 'עבודות וכרטיסים לפי תאריך'),
+      h('div', { class: 'row', style: 'align-items:center;flex-wrap:nowrap' },
+        h('button', { type: 'button', class: 'btn sm', onclick: () => shift(-1) }, '‹ יום קודם'), dateIn,
+        day !== dayKey(Date.now()) && h('button', { type: 'button', class: 'btn sm', onclick: () => shift(1) }, 'יום הבא ›')),
+      h('p', { class: 'hint', style: 'margin-bottom:0' }, list.length ? (list.length === 1 ? 'נמצאה עבודה אחת שנפתחה, נרשמה או נסגרה ב-' : 'נמצאו ' + list.length + ' עבודות שנפתחו, נרשמו או נסגרו ב-') + dayTxt + '. סמן את מה ששולחים, ולמטה – שליחה.' : 'אין עבודות בתאריך ' + dayTxt + '.')),
+    rows, actions);
+  renderActions();
 }
 function ListField(title, placeholder, init, hint) {
   const box = h('div');
@@ -1636,6 +1731,8 @@ async function cardSection(r, compact) {
       h('dt', {}, 'נהג'), h('dd', {}, c.driver || '—'),
       h('dt', {}, 'לקוח'), h('dd', {}, r.customer || '—'),
       h('dt', {}, 'קוד'), h('dd', {}, c.code || '—'),
+      h('dt', {}, 'נפתח'), h('dd', {}, fmtDT(r.createdAt)),
+      cardClosedAt(r) && [h('dt', {}, 'נסגר'), h('dd', {}, fmtDT(cardClosedAt(r)))],
       r.type === 'truck' && [h('dt', {}, 'מד אוץ'), h('dd', {}, r.km ? fmtNum(r.km) + ' ק״מ' : '—')],
       !compact && [h('dt', {}, 'סטטוס'), h('dd', {}, CARD_STATUS[c.status] || c.status)]),
     list('תלונות הנהג', c.complaints),
