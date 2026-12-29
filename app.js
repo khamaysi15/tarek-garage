@@ -1424,10 +1424,13 @@ function reportShareLines(r, withDates) {
   if (withDates && r.card) { L.push('נפתח: ' + fmtDT(r.createdAt)); const cl = cardClosedAt(r); L.push(cl ? 'נסגר: ' + fmtDT(cl) : 'עדיין פתוח'); }
   if (r.model) L.push('דגם: ' + r.model);
   if (r.km) L.push('ק״מ: ' + fmtNum(r.km));
-  if (r.card && (r.card.inspection || []).length) L.push('', 'לטיפול:', ...r.card.inspection.map((x, i) => (i + 1) + '. ' + x));
+  if (r.card && (r.card.inspection || []).length) L.push('', 'בחינה:', ...r.card.inspection.map((x, i) => (i + 1) + '. ' + x));
+  let head = false;
   for (const e of r.entries || []) {
     const t = [e.text, ...(e.recordings || []).map(rc => rc.transcript)].filter(Boolean).join('\n');
-    if (t) L.push('', t);
+    if (!t) continue;
+    if (!head) { L.push('', 'עבודות שבוצעו:'); head = true; } else L.push('');
+    L.push(t);
   }
   return L;
 }
